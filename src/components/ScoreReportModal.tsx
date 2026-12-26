@@ -169,18 +169,21 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
             </div>
           </div>
 
-          {/* Corrections List */}
+          {/* Corrections List — Curated Top 3 */}
           <div className="space-y-2.5">
-            <h3 className="text-sm font-bold text-slate-900">
-              表达纠错与地道升级 ({session.corrections.length})
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                精选高价值反馈（{session.corrections.length} / 3）
+              </h3>
+              <span className="text-[11px] text-slate-400">按高频与实用度优先筛选</span>
+            </div>
             {session.corrections.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
                 本次对话表达非常自然，没有捕捉到明显的语法或搭配问题！
               </div>
             ) : (
               <div className="space-y-2.5">
-                {session.corrections.map((c) => {
+                {session.corrections.slice(0, 3).map((c) => {
                   const isBookmarked = savedNotes.some(
                     (n) => n.id === c.id || n.original === c.original
                   );
@@ -190,9 +193,16 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
                       className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-indigo-700">
-                          {c.category}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-indigo-700">
+                            {c.category}
+                          </span>
+                          {c.priorityTag && (
+                            <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-200/70">
+                              {c.priorityTag}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => onToggleSaveNote({ ...c, topicTitle: session.topicTitle })}

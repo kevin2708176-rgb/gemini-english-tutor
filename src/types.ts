@@ -65,6 +65,8 @@ export interface CorrectionItem {
   timestamp: number;
   topicTitle?: string;
   saved?: boolean;
+  frequency?: number;
+  priorityTag?: string;
 }
 
 export interface TranscriptMessage {

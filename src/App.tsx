@@ -98,6 +98,11 @@ export function App() {
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const sessionStartRef = useRef<number>(Date.now());
   const activeModeRef = useRef<'live' | 'demo'>('demo');
+  const sessionCorrectionsRef = useRef<CorrectionItem[]>([]);
+
+  useEffect(() => {
+    sessionCorrectionsRef.current = sessionCorrections;
+  }, [sessionCorrections]);
 
   const isDemoMode = !settings.apiKey.trim();
 
@@ -319,7 +324,12 @@ export function App() {
         ]);
 
         if (settings.feedbackEnabled) {
-          const corr = await analyzeUserTurn(text, settings, activeTopicTitle);
+          const corr = await analyzeUserTurn(
+            text,
+            settings,
+            activeTopicTitle,
+            sessionCorrectionsRef.current
+          );
           if (corr) {
             setSessionCorrections((prev) => [...prev, corr]);
             setMessages((prev) =>
@@ -384,7 +394,12 @@ export function App() {
       setMessages((prev) => [...prev, { id: msgId, role: 'user', text, timestamp: Date.now() }]);
       liveClientRef.current?.sendTextMessage(text);
       if (settings.feedbackEnabled) {
-        const corr = await analyzeUserTurn(text, settings, activeTopicTitle);
+        const corr = await analyzeUserTurn(
+          text,
+          settings,
+          activeTopicTitle,
+          sessionCorrectionsRef.current
+        );
         if (corr) {
           setSessionCorrections((prev) => [...prev, corr]);
           setMessages((prev) =>
@@ -402,7 +417,7 @@ export function App() {
     setDuplexState('thinking');
 
     const corr = settings.feedbackEnabled
-      ? await analyzeUserTurn(text, settings, activeTopicTitle)
+      ? await analyzeUserTurn(text, settings, activeTopicTitle, sessionCorrectionsRef.current)
       : null;
 
     if (corr) {
@@ -487,9 +502,9 @@ export function App() {
 
     setIsEvaluating(true);
     try {
-      const score = await evaluateSession(
+      const { score, topCorrections } = await evaluateSession(
         messages,
-        sessionCorrections,
+        sessionCorrectionsRef.current,
         settings,
         activeTopicTitle
       );
@@ -504,7 +519,7 @@ export function App() {
         feedbackTiming: settings.feedbackTiming,
         mode: activeModeRef.current,
         messages,
-        corrections: sessionCorrections,
+        corrections: topCorrections,
         score,
       };
 
