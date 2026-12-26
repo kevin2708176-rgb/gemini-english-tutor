@@ -104,6 +104,17 @@ export interface SavedSession {
   score: ScoreBreakdown;
 }
 
+export interface GrammarRecord {
+  id: string;
+  original: string;
+  improved: string;
+  explanation: string;
+  topicTitle: string;
+  occurrences: number;
+  lastSeenAt: number;
+  sessionId: string;
+}
+
 export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'error';
 
 export type DuplexState = 'idle' | 'listening' | 'speaking' | 'interrupted' | 'thinking';

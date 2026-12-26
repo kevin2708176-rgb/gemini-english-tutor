@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { CorrectionItem, SavedSession } from '../types';
-import { exportSessionMarkdown } from '../services/storage';
+import { CorrectionItem, GrammarRecord, SavedSession } from '../types';
+import { exportGrammarLogMarkdown, exportSessionMarkdown } from '../services/storage';
 import {
   X,
   Bookmark,
@@ -9,6 +9,7 @@ import {
   Download,
   ChevronRight,
   Award,
+  BookOpenCheck,
 } from 'lucide-react';
 
 interface SavedFeedbackDrawerProps {
@@ -16,8 +17,11 @@ interface SavedFeedbackDrawerProps {
   onClose: () => void;
   sessions: SavedSession[];
   savedNotes: CorrectionItem[];
+  grammarLog: GrammarRecord[];
+  initialTab?: 'sessions' | 'grammar' | 'notes';
   onOpenSession: (session: SavedSession) => void;
   onDeleteSession: (sessionId: string) => void;
+  onDeleteGrammarRecord: (recordId: string) => void;
   onRemoveNote: (item: CorrectionItem) => void;
 }
 
@@ -26,11 +30,18 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
   onClose,
   sessions,
   savedNotes,
+  grammarLog,
+  initialTab = 'sessions',
   onOpenSession,
   onDeleteSession,
+  onDeleteGrammarRecord,
   onRemoveNote,
 }) => {
-  const [tab, setTab] = useState<'sessions' | 'notes'>('sessions');
+  const [tab, setTab] = useState<'sessions' | 'grammar' | 'notes'>(initialTab);
+
+  React.useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -38,6 +49,17 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
     sessions.length > 0
       ? Math.round(sessions.reduce((acc, s) => acc + s.score.overall, 0) / sessions.length)
       : 0;
+
+  const handleExportGrammar = () => {
+    const md = exportGrammarLogMarkdown(grammarLog);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `LingoLive-语法错题本-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -49,9 +71,9 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">反馈档案与金句本</h2>
+            <h2 className="text-base font-bold text-slate-900">反馈档案与语法错题本</h2>
             <p className="text-xs text-slate-500">
-              共 {sessions.length} 次评分记录 · 平均分 {avgScore || '--'}
+              {sessions.length} 次评分 · 平均分 {avgScore || '--'} · {grammarLog.length} 条自动语法记录
             </p>
           </div>
           <button
@@ -62,29 +84,40 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="grid grid-cols-2 gap-1.5 border-b border-slate-100 bg-slate-50/70 p-2.5 px-6">
+        {/* 3 Tabs */}
+        <div className="grid grid-cols-3 gap-1 border-b border-slate-100 bg-slate-50/70 p-2 px-4">
           <button
             onClick={() => setTab('sessions')}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition cursor-pointer ${
               tab === 'sessions'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-500 hover:text-slate-700'
             }`}
           >
             <History className="h-3.5 w-3.5" />
-            <span>历史评分 ({sessions.length})</span>
+            <span>评分 ({sessions.length})</span>
+          </button>
+          <button
+            onClick={() => setTab('grammar')}
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition cursor-pointer ${
+              tab === 'grammar'
+                ? 'bg-white text-rose-700 shadow-xs'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <BookOpenCheck className="h-3.5 w-3.5" />
+            <span>语法本 ({grammarLog.length})</span>
           </button>
           <button
             onClick={() => setTab('notes')}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition cursor-pointer ${
               tab === 'notes'
-                ? 'bg-white text-slate-900 shadow-xs'
+                ? 'bg-white text-amber-700 shadow-xs'
                 : 'text-slate-500 hover:text-slate-700'
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
-            <span>收藏表达 ({savedNotes.length})</span>
+            <span>收藏 ({savedNotes.length})</span>
           </button>
         </div>
 
@@ -126,7 +159,7 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
                   </div>
                   <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
                     <span>
-                      纠错 {s.corrections.length} 条 · 难度 {s.difficulty}
+                      精选反馈 {s.corrections.length} 条 · 难度 {s.difficulty}
                     </span>
                     <div className="flex items-center gap-1">
                       <button
@@ -159,6 +192,59 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
                 </div>
               ))
             )
+          ) : tab === 'grammar' ? (
+            <>
+              <div className="flex items-center justify-between rounded-2xl bg-rose-50/70 border border-rose-100 px-3.5 py-2.5 text-xs">
+                <span className="text-rose-800 font-medium">
+                  每次对话结束自动总结语法错误，重复错误自动累计次数
+                </span>
+                {grammarLog.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportGrammar}
+                    className="ml-2 shrink-0 inline-flex items-center gap-1 rounded-lg bg-white border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>导出</span>
+                  </button>
+                )}
+              </div>
+
+              {grammarLog.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
+                  暂无语法错题记录，太棒了！对话结束后捕捉到的语法错误会自动归档到这里。
+                </div>
+              ) : (
+                grammarLog.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200/70">
+                          累计 {rec.occurrences} 次
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {rec.topicTitle} · {new Date(rec.lastSeenAt).toLocaleDateString('zh-CN')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteGrammarRecord(rec.id)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600 cursor-pointer"
+                        title="已掌握并移除"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-400 line-through">{rec.original}</p>
+                    <p className="text-xs font-semibold text-emerald-700">→ {rec.improved}</p>
+                    <p className="text-xs text-slate-600 leading-relaxed">{rec.explanation}</p>
+                  </div>
+                ))
+              )}
+            </>
           ) : savedNotes.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
               点击对话中的反馈卡片或报告里的「收藏表达」，即可保存在这里随时复习。

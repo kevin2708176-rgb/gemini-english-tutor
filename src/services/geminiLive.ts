@@ -4,6 +4,7 @@ import { buildSystemInstruction } from './evaluator';
 export interface GeminiLiveCallbacks {
   onConnectionChange: (state: ConnectionState, error?: string) => void;
   onDuplexStateChange: (state: DuplexState) => void;
+  onReconnecting?: (reconnecting: boolean) => void;
   onInputLevel: (level: number) => void;
   onOutputLevel: (level: number) => void;
   onUserTranscript: (text: string, isFinal: boolean) => void;
@@ -68,7 +69,7 @@ export class GeminiLiveClient {
   private mediaStream: MediaStream | null = null;
   private processor: ScriptProcessorNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
-  private activeSources: AudioBufferSourceNode[] = [];
+  private activeSources = new Set<AudioBufferSourceNode>();
   private nextPlaybackTime = 0;
   private muted = false;
   private callbacks: GeminiLiveCallbacks;
@@ -76,6 +77,19 @@ export class GeminiLiveClient {
   private pendingUserText = '';
   private isModelSpeaking = false;
   private outputDecayTimer: number | null = null;
+
+  // Unlimited-duration session stability state
+  private currentSettings: TutorSettings | null = null;
+  private currentTopic: TopicPreset | null = null;
+  private intentionalDisconnect = false;
+  private resumptionHandle: string | null = null;
+  private reconnectAttempts = 0;
+  private reconnectTimer: number | null = null;
+  private healthCheckTimer: number | null = null;
+  private wakeLock: { release: () => Promise<void> } | null = null;
+  private lastInputEmitMs = 0;
+  private lastOutputEmitMs = 0;
+  private isSetupDone = false;
 
   constructor(callbacks: GeminiLiveCallbacks) {
     this.callbacks = callbacks;
@@ -90,6 +104,12 @@ export class GeminiLiveClient {
 
   public async connect(settings: TutorSettings, topic: TopicPreset) {
     this.disconnect();
+    this.intentionalDisconnect = false;
+    this.currentSettings = settings;
+    this.currentTopic = topic;
+    this.resumptionHandle = null;
+    this.reconnectAttempts = 0;
+
     const apiKey = settings.apiKey.trim();
     if (!apiKey) {
       this.callbacks.onConnectionChange('error', '请先填写 Gemini API Key，或使用演示模式体验。');
@@ -112,6 +132,63 @@ export class GeminiLiveClient {
       return;
     }
 
+    await this.requestWakeLock();
+    await this.ensureAudioPipeline();
+    this.startHealthCheck();
+    this.openSocket(false);
+  }
+
+  private async requestWakeLock() {
+    try {
+      const nav = navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      };
+      if (nav.wakeLock) {
+        this.wakeLock = await nav.wakeLock.request('screen');
+      }
+    } catch {
+      // Optional enhancement; ignore if unsupported
+    }
+  }
+
+  private startHealthCheck() {
+    if (this.healthCheckTimer) window.clearInterval(this.healthCheckTimer);
+    this.healthCheckTimer = window.setInterval(() => {
+      if (this.intentionalDisconnect) return;
+      if (this.captureCtx && this.captureCtx.state === 'suspended') {
+        this.captureCtx.resume().catch(() => {});
+      }
+      if (this.playbackCtx && this.playbackCtx.state === 'suspended') {
+        this.playbackCtx.resume().catch(() => {});
+      }
+    }, 8000);
+  }
+
+  private openSocket(isReconnect: boolean) {
+    if (!this.currentSettings || !this.currentTopic || this.intentionalDisconnect) return;
+
+    const settings = this.currentSettings;
+    const topic = this.currentTopic;
+    const apiKey = settings.apiKey.trim();
+
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close(1000, 'Reconnecting');
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+
+    this.isSetupDone = false;
+    if (isReconnect) {
+      this.callbacks.onReconnecting?.(true);
+    }
+
     const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
       apiKey
     )}`;
@@ -119,18 +196,19 @@ export class GeminiLiveClient {
     try {
       this.ws = new WebSocket(wsUrl);
     } catch {
-      this.callbacks.onConnectionChange('error', 'WebSocket 初始化失败，请检查网络或 API Key。');
-      this.cleanupAudio();
+      this.scheduleReconnect('WebSocket 初始化失败');
       return;
     }
 
-    this.ws.onopen = () => {
+    const socket = this.ws;
+
+    socket.onopen = () => {
       const systemInstruction = buildSystemInstruction(settings, topic);
       const modelPath = settings.liveModel.startsWith('models/')
         ? settings.liveModel
         : `models/${settings.liveModel}`;
 
-      const setupPayload = {
+      const setupPayload: Record<string, unknown> = {
         setup: {
           model: modelPath,
           generationConfig: {
@@ -148,13 +226,21 @@ export class GeminiLiveClient {
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
+          // Prevent context-window saturation & lag on long sessions (arbitrary duration)
+          contextWindowCompression: {
+            slidingWindow: {},
+          },
+          // Enable seamless server-side session resumption across long connections
+          sessionResumption: this.resumptionHandle
+            ? { handle: this.resumptionHandle }
+            : {},
         },
       };
 
-      this.ws?.send(JSON.stringify(setupPayload));
+      socket.send(JSON.stringify(setupPayload));
     };
 
-    this.ws.onmessage = async (event) => {
+    socket.onmessage = async (event) => {
       try {
         let rawText: string;
         if (typeof event.data === 'string') {
@@ -167,10 +253,23 @@ export class GeminiLiveClient {
 
         const msg = JSON.parse(rawText);
 
+        // Save resumption handle for seamless long-session continuity
+        if (msg.sessionResumptionUpdate?.newHandle) {
+          this.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
+        }
+
+        // Server signals upcoming connection rotation (goAway) -> seamlessly reconnect
+        if (msg.goAway) {
+          this.scheduleReconnect('会话例行续连', true);
+          return;
+        }
+
         if (msg.setupComplete) {
+          this.isSetupDone = true;
+          this.reconnectAttempts = 0;
+          this.callbacks.onReconnecting?.(false);
           this.callbacks.onConnectionChange('connected');
           this.callbacks.onDuplexStateChange('listening');
-          await this.startAudioCapture();
           return;
         }
 
@@ -183,10 +282,10 @@ export class GeminiLiveClient {
           this.callbacks.onInterrupted();
           this.callbacks.onDuplexStateChange('interrupted');
           window.setTimeout(() => {
-            if (!this.isModelSpeaking) {
+            if (!this.isModelSpeaking && !this.intentionalDisconnect) {
               this.callbacks.onDuplexStateChange('listening');
             }
-          }, 500);
+          }, 450);
           return;
         }
 
@@ -207,15 +306,10 @@ export class GeminiLiveClient {
         const parts = serverContent.modelTurn?.parts;
         if (Array.isArray(parts)) {
           for (const part of parts) {
-            // Strictly skip internal model reasoning / thoughts so only spoken words appear
-            if (part.thought) {
-              continue;
-            }
+            if (part.thought) continue;
             if (part.inlineData?.data && part.inlineData?.mimeType?.startsWith('audio/pcm')) {
               this.enqueuePcmPlayback(part.inlineData.data);
             }
-            // Note: For native audio models, spoken words come via serverContent.outputTranscription.
-            // We intentionally do NOT append raw modelTurn part.text to avoid leaking internal thoughts.
           }
         }
 
@@ -236,45 +330,109 @@ export class GeminiLiveClient {
       }
     };
 
-    this.ws.onerror = () => {
-      this.callbacks.onConnectionChange(
-        'error',
-        '连接 Gemini Live API 失败，请确认 API Key 有效、网络可访问 Google API 且所选模型支持 Live 模式。'
-      );
+    socket.onerror = () => {
+      // onclose will handle reconnection cleanly
     };
 
-    this.ws.onclose = (ev) => {
-      this.cleanupAudio();
-      if (ev.code !== 1000 && ev.reason) {
-        this.callbacks.onConnectionChange('error', `连接已断开 (${ev.code}): ${ev.reason}`);
-      } else {
+    socket.onclose = (ev) => {
+      if (this.intentionalDisconnect) {
+        this.callbacks.onReconnecting?.(false);
         this.callbacks.onConnectionChange('idle');
+        this.callbacks.onDuplexStateChange('idle');
+        return;
       }
-      this.callbacks.onDuplexStateChange('idle');
+
+      // If closed before setupComplete with an auth/model error (e.g. 1007/1008), clear handle or report
+      if (!this.isSetupDone && this.resumptionHandle) {
+        // Stale handle -> clear and immediately retry fresh session
+        this.resumptionHandle = null;
+        this.scheduleReconnect('刷新会话中', true);
+        return;
+      }
+
+      if (!this.isSetupDone && this.reconnectAttempts >= 2) {
+        this.cleanupAll();
+        this.callbacks.onReconnecting?.(false);
+        this.callbacks.onConnectionChange(
+          'error',
+          `连接 Gemini Live API 失败 (${ev.code})${ev.reason ? `: ${ev.reason}` : ''}，请检查 API Key 与网络。`
+        );
+        this.callbacks.onDuplexStateChange('idle');
+        return;
+      }
+
+      // Seamless automatic reconnection for long sessions / transient drops
+      this.scheduleReconnect(ev.reason || `连接波动 (${ev.code})`);
     };
   }
 
-  private async startAudioCapture() {
+  private scheduleReconnect(_reason: string, immediate = false) {
+    if (this.intentionalDisconnect) return;
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    this.reconnectAttempts += 1;
+    if (this.reconnectAttempts > 8) {
+      this.cleanupAll();
+      this.callbacks.onReconnecting?.(false);
+      this.callbacks.onConnectionChange('error', '网络多次中断，请点击重新开始通话。');
+      this.callbacks.onDuplexStateChange('idle');
+      return;
+    }
+
+    this.callbacks.onReconnecting?.(true);
+    const delayMs = immediate ? 250 : Math.min(4000, 450 * this.reconnectAttempts);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openSocket(true);
+    }, delayMs);
+  }
+
+  private async ensureAudioPipeline() {
     if (!this.mediaStream) return;
-    this.captureCtx = new AudioContext();
-    this.playbackCtx = new AudioContext({ sampleRate: 24000 });
-    this.nextPlaybackTime = this.playbackCtx.currentTime;
+    if (!this.captureCtx || this.captureCtx.state === 'closed') {
+      this.captureCtx = new AudioContext();
+    }
+    if (!this.playbackCtx || this.playbackCtx.state === 'closed') {
+      this.playbackCtx = new AudioContext({ sampleRate: 24000 });
+      this.nextPlaybackTime = this.playbackCtx.currentTime;
+    }
+
+    if (this.processor && this.sourceNode) return;
 
     this.sourceNode = this.captureCtx.createMediaStreamSource(this.mediaStream);
     this.processor = this.captureCtx.createScriptProcessor(4096, 1, 1);
 
     this.processor.onaudioprocess = (event) => {
-      if (this.muted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (
+        this.muted ||
+        !this.ws ||
+        this.ws.readyState !== WebSocket.OPEN ||
+        !this.isSetupDone
+      ) {
+        return;
+      }
+
+      // Backpressure guard: skip frame if socket buffer is congested to prevent progressive lag
+      if (this.ws.bufferedAmount > 64 * 1024) {
+        return;
+      }
+
       const inputData = event.inputBuffer.getChannelData(0);
 
-      // Compute RMS level for real-time orb visualization
-      let sum = 0;
-      for (let i = 0; i < inputData.length; i++) {
-        sum += inputData[i] * inputData[i];
+      // Throttle UI level updates to ~12 FPS to eliminate React re-render lag on long sessions
+      const nowMs = performance.now();
+      if (nowMs - this.lastInputEmitMs >= 85) {
+        this.lastInputEmitMs = nowMs;
+        let sum = 0;
+        for (let i = 0; i < inputData.length; i += 2) {
+          sum += inputData[i] * inputData[i];
+        }
+        const rms = Math.sqrt(sum / (inputData.length / 2));
+        this.callbacks.onInputLevel(Math.min(1, rms * 6.5));
       }
-      const rms = Math.sqrt(sum / inputData.length);
-      const normalized = Math.min(1, rms * 6.5);
-      this.callbacks.onInputLevel(normalized);
 
       const pcm16 = downsampleTo16k(inputData, this.captureCtx?.sampleRate ?? 48000);
       const base64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
@@ -298,7 +456,7 @@ export class GeminiLiveClient {
   }
 
   private enqueuePcmPlayback(base64Data: string) {
-    if (!this.playbackCtx) {
+    if (!this.playbackCtx || this.playbackCtx.state === 'closed') {
       this.playbackCtx = new AudioContext({ sampleRate: 24000 });
       this.nextPlaybackTime = this.playbackCtx.currentTime;
     }
@@ -315,12 +473,24 @@ export class GeminiLiveClient {
       sum += sample * sample;
     }
 
-    const rms = Math.sqrt(sum / Math.max(1, pcm16.length));
-    this.callbacks.onOutputLevel(Math.min(1, rms * 5.2));
+    // Throttle output level UI updates to ~12 FPS
+    const nowMs = performance.now();
+    if (nowMs - this.lastOutputEmitMs >= 85) {
+      this.lastOutputEmitMs = nowMs;
+      const rms = Math.sqrt(sum / Math.max(1, pcm16.length));
+      this.callbacks.onOutputLevel(Math.min(1, rms * 5.2));
+    }
+
     if (this.outputDecayTimer) window.clearTimeout(this.outputDecayTimer);
     this.outputDecayTimer = window.setTimeout(() => {
       this.callbacks.onOutputLevel(0);
-    }, 280);
+    }, 320);
+
+    const now = this.playbackCtx.currentTime;
+    // Prevent runaway audio queue drift over long sessions
+    if (this.nextPlaybackTime - now > 12) {
+      this.stopPlayback();
+    }
 
     const audioBuffer = this.playbackCtx.createBuffer(1, float32.length, 24000);
     audioBuffer.copyToChannel(float32, 0);
@@ -329,18 +499,20 @@ export class GeminiLiveClient {
     source.buffer = audioBuffer;
     source.connect(this.playbackCtx.destination);
 
-    const now = this.playbackCtx.currentTime;
     const startAt = Math.max(now + 0.02, this.nextPlaybackTime);
     source.start(startAt);
     this.nextPlaybackTime = startAt + audioBuffer.duration;
 
-    this.isModelSpeaking = true;
-    this.callbacks.onDuplexStateChange('speaking');
+    if (!this.isModelSpeaking) {
+      this.isModelSpeaking = true;
+      this.callbacks.onDuplexStateChange('speaking');
+    }
 
-    this.activeSources.push(source);
+    this.activeSources.add(source);
     source.onended = () => {
-      this.activeSources = this.activeSources.filter((s) => s !== source);
-      if (this.activeSources.length === 0) {
+      source.disconnect();
+      this.activeSources.delete(source);
+      if (this.activeSources.size === 0) {
         this.isModelSpeaking = false;
         this.callbacks.onOutputLevel(0);
         this.callbacks.onDuplexStateChange('listening');
@@ -351,12 +523,14 @@ export class GeminiLiveClient {
   public stopPlayback() {
     for (const src of this.activeSources) {
       try {
+        src.onended = null;
         src.stop();
+        src.disconnect();
       } catch {
         // ignore
       }
     }
-    this.activeSources = [];
+    this.activeSources.clear();
     if (this.playbackCtx) {
       this.nextPlaybackTime = this.playbackCtx.currentTime;
     }
@@ -381,13 +555,26 @@ export class GeminiLiveClient {
     );
   }
 
-  private cleanupAudio() {
+  private cleanupAll() {
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.healthCheckTimer) {
+      window.clearInterval(this.healthCheckTimer);
+      this.healthCheckTimer = null;
+    }
+    if (this.wakeLock) {
+      this.wakeLock.release().catch(() => {});
+      this.wakeLock = null;
+    }
     this.stopPlayback();
     if (this.outputDecayTimer) {
       window.clearTimeout(this.outputDecayTimer);
       this.outputDecayTimer = null;
     }
     if (this.processor) {
+      this.processor.onaudioprocess = null;
       this.processor.disconnect();
       this.processor = null;
     }
@@ -412,17 +599,25 @@ export class GeminiLiveClient {
   }
 
   public disconnect() {
+    this.intentionalDisconnect = true;
+    this.isSetupDone = false;
+    this.resumptionHandle = null;
     if (this.ws) {
       try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
         this.ws.close(1000, 'User ended session');
       } catch {
         // ignore
       }
       this.ws = null;
     }
-    this.cleanupAudio();
+    this.cleanupAll();
     this.pendingAssistantText = '';
     this.pendingUserText = '';
     this.isModelSpeaking = false;
+    this.callbacks.onReconnecting?.(false);
   }
 }

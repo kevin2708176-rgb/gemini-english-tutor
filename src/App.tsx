@@ -4,6 +4,7 @@ import {
   CorrectionItem,
   DuplexState,
   GeminiVoiceName,
+  GrammarRecord,
   SavedSession,
   TranscriptMessage,
   TutorSettings,
@@ -21,10 +22,13 @@ import {
   generateDemoReply,
 } from './services/evaluator';
 import {
+  deleteGrammarRecord,
   deleteSessionRecord,
+  loadGrammarLog,
   loadSavedNotes,
   loadSavedSessions,
   loadSettings,
+  recordSessionGrammarErrors,
   saveSessionRecord,
   saveSettings,
   toggleSavedNote,
@@ -53,6 +57,11 @@ import {
   Loader2,
   Hand,
   Globe,
+  Pencil,
+  Trash2,
+  Check,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 
 const FEEDBACK_TIMING_LABELS: Record<TutorSettings['feedbackTiming'], string> = {
@@ -85,12 +94,23 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [topicModalOpen, setTopicModalOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveTab, setArchiveTab] = useState<'sessions' | 'grammar' | 'notes'>('sessions');
   const [activeReport, setActiveReport] = useState<SavedSession | null>(null);
   const [previewingVoice, setPreviewingVoice] = useState<GeminiVoiceName | null>(null);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+
+  // Long-press message edit / delete state
+  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartPosRef = useRef<{ x: number; y: number } | null>(null);
 
   // Saved Archives
   const [savedSessions, setSavedSessions] = useState<SavedSession[]>(() => loadSavedSessions());
   const [savedNotes, setSavedNotes] = useState<CorrectionItem[]>(() => loadSavedNotes());
+  const [grammarLog, setGrammarLog] = useState<GrammarRecord[]>(() => loadGrammarLog());
+  const [lastRecordedGrammarCount, setLastRecordedGrammarCount] = useState(0);
 
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
   const demoLevelTimerRef = useRef<number | null>(null);
@@ -305,6 +325,7 @@ export function App() {
         if (err) setErrorBanner(err);
       },
       onDuplexStateChange: (state) => setDuplexState(state),
+      onReconnecting: (flag) => setIsReconnecting(flag),
       onInputLevel: (lvl) => setInputLevel(lvl),
       onOutputLevel: (lvl) => setOutputLevel(lvl),
       onInterrupted: () => {
@@ -527,9 +548,107 @@ export function App() {
         const updated = saveSessionRecord(report);
         setSavedSessions(updated);
       }
+
+      // Automatically summarize and record grammar errors into the Grammar Error Notebook
+      const { all: updatedGrammar, addedCount } = recordSessionGrammarErrors(
+        topCorrections,
+        activeTopicTitle,
+        report.id
+      );
+      setGrammarLog(updatedGrammar);
+      setLastRecordedGrammarCount(addedCount);
+
       setActiveReport(report);
     } finally {
       setIsEvaluating(false);
+    }
+  };
+
+  const handleDeleteGrammarRecord = (recordId: string) => {
+    const updated = deleteGrammarRecord(recordId);
+    setGrammarLog(updated);
+  };
+
+  // Long-press handlers for user message bubbles (edit or delete mistaken utterances)
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartPosRef.current = null;
+  };
+
+  const handleBubblePointerDown = (
+    msgId: string,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (editingMsgId === msgId) return;
+    clearHoldTimer();
+    holdStartPosRef.current = { x: e.clientX, y: e.clientY };
+    holdTimerRef.current = window.setTimeout(() => {
+      setActionMsgId(msgId);
+      holdTimerRef.current = null;
+    }, 450);
+  };
+
+  const handleBubblePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!holdStartPosRef.current || !holdTimerRef.current) return;
+    const dx = Math.abs(e.clientX - holdStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - holdStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearHoldTimer();
+    }
+  };
+
+  const handleStartEditMessage = (msg: TranscriptMessage) => {
+    setActionMsgId(null);
+    setEditingMsgId(msg.id);
+    setEditingText(msg.text);
+  };
+
+  const handleDeleteMessage = (msgId: string) => {
+    const target = messages.find((m) => m.id === msgId);
+    setMessages((prev) => prev.filter((m) => m.id !== msgId));
+    if (target?.correction) {
+      setSessionCorrections((prev) =>
+        prev.filter((c) => c.id !== target.correction?.id)
+      );
+    }
+    setActionMsgId(null);
+    if (editingMsgId === msgId) {
+      setEditingMsgId(null);
+      setEditingText('');
+    }
+  };
+
+  const handleSaveEditedMessage = async (msgId: string) => {
+    const nextText = editingText.trim();
+    if (!nextText) {
+      handleDeleteMessage(msgId);
+      return;
+    }
+
+    const oldMsg = messages.find((m) => m.id === msgId);
+    const oldCorrId = oldMsg?.correction?.id;
+
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, text: nextText, correction: undefined } : m))
+    );
+    if (oldCorrId) {
+      setSessionCorrections((prev) => prev.filter((c) => c.id !== oldCorrId));
+    }
+    setEditingMsgId(null);
+    setEditingText('');
+
+    if (settings.feedbackEnabled) {
+      const remainingCorrs = sessionCorrectionsRef.current.filter((c) => c.id !== oldCorrId);
+      const newCorr = await analyzeUserTurn(nextText, settings, activeTopicTitle, remainingCorrs);
+      if (newCorr) {
+        setSessionCorrections((prev) => [...prev, newCorr]);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, correction: newCorr } : m))
+        );
+      }
     }
   };
 
@@ -748,6 +867,12 @@ export function App() {
               </h2>
             </div>
             <div className="flex shrink-0 items-center gap-1.5 text-xs font-mono text-slate-500">
+              {isReconnecting && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1 font-sans text-[11px] font-semibold text-amber-700">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  <span>无感续连中</span>
+                </span>
+              )}
               <span className="rounded-lg bg-white/85 border border-slate-200/70 px-2.5 py-1 font-semibold text-slate-700 backdrop-blur-xs">
                 {formatTimer(elapsedSec)}
               </span>
@@ -906,8 +1031,8 @@ export function App() {
               <h3 className="text-sm font-bold text-slate-900">悬浮实时字幕与反馈</h3>
               <p className="text-[11px] text-slate-500">
                 {settings.feedbackEnabled
-                  ? `当前策略：${FEEDBACK_TIMING_LABELS[settings.feedbackTiming]}`
-                  : '当前已关闭实时纠错，专注沉浸交流'}
+                  ? `${FEEDBACK_TIMING_LABELS[settings.feedbackTiming]} · 长按自己说的话可更正或删除`
+                  : '沉浸模式 · 长按自己说的话可更正或删除'}
               </p>
             </div>
             {sessionCorrections.length > 0 && (
@@ -938,21 +1063,105 @@ export function App() {
                 const isBookmarked =
                   corr &&
                   savedNotes.some((n) => n.id === corr.id || n.original === corr.original);
+                const isEditing = editingMsgId === msg.id;
+                const isActionOpen = actionMsgId === msg.id;
 
                 return (
                   <div
                     key={msg.id}
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
-                    <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
-                        isUser
-                          ? 'bg-slate-900 text-white rounded-br-sm'
-                          : 'bg-slate-100 text-slate-800 rounded-bl-sm'
-                      }`}
-                    >
-                      {msg.text}
-                    </div>
+                    {isEditing ? (
+                      <div className="w-[92%] rounded-2xl border border-indigo-300 bg-indigo-50/40 p-2.5 space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          autoFocus
+                          className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:outline-none"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMsgId(null);
+                              setEditingText('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>取消</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditedMessage(msg.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>保存更正</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        onPointerDown={
+                          isUser ? (e) => handleBubblePointerDown(msg.id, e) : undefined
+                        }
+                        onPointerMove={isUser ? handleBubblePointerMove : undefined}
+                        onPointerUp={isUser ? clearHoldTimer : undefined}
+                        onPointerCancel={isUser ? clearHoldTimer : undefined}
+                        onPointerLeave={isUser ? clearHoldTimer : undefined}
+                        onContextMenu={
+                          isUser
+                            ? (e) => {
+                                e.preventDefault();
+                                setActionMsgId((prev) => (prev === msg.id ? null : msg.id));
+                              }
+                            : undefined
+                        }
+                        title={isUser ? '长按或右键可更正/删除' : undefined}
+                        className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed select-none transition ${
+                          isUser
+                            ? `bg-slate-900 text-white rounded-br-sm cursor-pointer active:scale-[0.98] ${
+                                isActionOpen ? 'ring-2 ring-indigo-400 ring-offset-2' : ''
+                              }`
+                            : 'bg-slate-100 text-slate-800 rounded-bl-sm select-text'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    )}
+
+                    {/* Long-Press Action Menu for User Bubble */}
+                    {isUser && isActionOpen && !isEditing && (
+                      <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1 shadow-sm">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditMessage(msg)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>更正文本</span>
+                        </button>
+                        <span className="h-3.5 w-px bg-slate-200" />
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMessage(msg.id)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>删除</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActionMsgId(null)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                          title="关闭"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
 
                     {/* Inline Feedback Card */}
                     {isUser && corr && shouldShowInlineFeedback && (
@@ -1183,6 +1392,12 @@ export function App() {
           !!activeReport && savedSessions.some((s) => s.id === activeReport.id)
         }
         onSaveSession={handleSaveSession}
+        autoRecordedGrammarCount={lastRecordedGrammarCount}
+        onOpenGrammarNotebook={() => {
+          setActiveReport(null);
+          setArchiveTab('grammar');
+          setArchiveOpen(true);
+        }}
       />
 
       <SavedFeedbackDrawer
@@ -1190,11 +1405,15 @@ export function App() {
         onClose={() => setArchiveOpen(false)}
         sessions={savedSessions}
         savedNotes={savedNotes}
+        grammarLog={grammarLog}
+        initialTab={archiveTab}
         onOpenSession={(s) => {
           setArchiveOpen(false);
+          setLastRecordedGrammarCount(0);
           setActiveReport(s);
         }}
         onDeleteSession={handleDeleteSession}
+        onDeleteGrammarRecord={handleDeleteGrammarRecord}
         onRemoveNote={handleToggleNote}
       />
     </div>

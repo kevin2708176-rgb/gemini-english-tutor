@@ -1,9 +1,10 @@
-import { CorrectionItem, SavedSession, TutorSettings } from '../types';
+import { CorrectionItem, GrammarRecord, SavedSession, TutorSettings } from '../types';
 import { DEFAULT_SETTINGS } from '../data/presets';
 
 const SETTINGS_KEY = 'lingolive_settings_v1';
 const SESSIONS_KEY = 'lingolive_sessions_v1';
 const SAVED_NOTES_KEY = 'lingolive_saved_notes_v1';
+const GRAMMAR_LOG_KEY = 'lingolive_grammar_log_v1';
 
 export function loadSettings(): TutorSettings {
   try {
@@ -81,6 +82,104 @@ export function toggleSavedNote(item: CorrectionItem): CorrectionItem[] {
   return updated;
 }
 
+export function loadGrammarLog(): GrammarRecord[] {
+  try {
+    const raw = localStorage.getItem(GRAMMAR_LOG_KEY);
+    if (!raw) return SEED_GRAMMAR_LOG;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : SEED_GRAMMAR_LOG;
+  } catch {
+    return SEED_GRAMMAR_LOG;
+  }
+}
+
+export function recordSessionGrammarErrors(
+  corrections: CorrectionItem[],
+  topicTitle: string,
+  sessionId: string
+): { all: GrammarRecord[]; addedCount: number } {
+  const grammarItems = corrections.filter((c) => c.category === 'grammar');
+  const existing = loadGrammarLog();
+  if (grammarItems.length === 0) {
+    return { all: existing, addedCount: 0 };
+  }
+
+  const next = [...existing];
+  let addedCount = 0;
+
+  for (const item of grammarItems) {
+    const key = item.explanation.slice(0, 24).toLowerCase();
+    const matchIdx = next.findIndex(
+      (g) =>
+        g.explanation.slice(0, 24).toLowerCase() === key ||
+        g.original.toLowerCase() === item.original.toLowerCase()
+    );
+
+    if (matchIdx >= 0) {
+      next[matchIdx] = {
+        ...next[matchIdx],
+        original: item.original,
+        improved: item.improved,
+        explanation: item.explanation,
+        topicTitle,
+        sessionId,
+        lastSeenAt: Date.now(),
+        occurrences: next[matchIdx].occurrences + (item.frequency || 1),
+      };
+      addedCount += 1;
+    } else {
+      next.unshift({
+        id: `gram-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        original: item.original,
+        improved: item.improved,
+        explanation: item.explanation,
+        topicTitle,
+        occurrences: item.frequency || 1,
+        lastSeenAt: Date.now(),
+        sessionId,
+      });
+      addedCount += 1;
+    }
+  }
+
+  // Sort by most recent / frequent
+  next.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+
+  try {
+    localStorage.setItem(GRAMMAR_LOG_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return { all: next, addedCount };
+}
+
+export function deleteGrammarRecord(recordId: string): GrammarRecord[] {
+  const existing = loadGrammarLog();
+  const updated = existing.filter((g) => g.id !== recordId);
+  try {
+    localStorage.setItem(GRAMMAR_LOG_KEY, JSON.stringify(updated));
+  } catch {
+    // ignore
+  }
+  return updated;
+}
+
+export function exportGrammarLogMarkdown(records: GrammarRecord[]): string {
+  const lines = [
+    '# LingoLive 语法错题自动总结本',
+    '',
+    `共记录 **${records.length}** 条高频/核心语法问题：`,
+    '',
+    ...records.map(
+      (r, idx) =>
+        `${idx + 1}. **原句**: ${r.original}\n   - **正确表达**: ${r.improved}\n   - **语法解析**: ${r.explanation}\n   - **累计出现**: ${r.occurrences} 次 | **场景**: ${r.topicTitle} | **最近日期**: ${new Date(
+          r.lastSeenAt
+        ).toLocaleDateString('zh-CN')}`
+    ),
+  ];
+  return lines.join('\n');
+}
+
 export function exportSessionMarkdown(session: SavedSession): string {
   const dateStr = new Date(session.createdAt).toLocaleString('zh-CN');
   const lines = [
@@ -115,6 +214,19 @@ export function exportSessionMarkdown(session: SavedSession): string {
   ];
   return lines.join('\n');
 }
+
+const SEED_GRAMMAR_LOG: GrammarRecord[] = [
+  {
+    id: 'seed-gram-1',
+    original: 'Last quarter I leaded a team to make it more fast.',
+    improved: 'Last quarter I led a team to speed it up significantly.',
+    explanation: '动词 lead 的过去式是不规则变化 led（不是 leaded）；形容词 fast 的比较级直接用 faster。',
+    topicTitle: '外企全英模拟面试',
+    occurrences: 1,
+    lastSeenAt: Date.now() - 86400000,
+    sessionId: 'seed-session-1',
+  },
+];
 
 const SEED_NOTES: CorrectionItem[] = [
   {

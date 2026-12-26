@@ -19,6 +19,8 @@ interface ScoreReportModalProps {
   onToggleSaveNote: (item: CorrectionItem) => void;
   isSavedToHistory: boolean;
   onSaveSession: (session: SavedSession) => void;
+  autoRecordedGrammarCount?: number;
+  onOpenGrammarNotebook?: () => void;
 }
 
 export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
@@ -28,6 +30,8 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
   onToggleSaveNote,
   isSavedToHistory,
   onSaveSession,
+  autoRecordedGrammarCount = 0,
+  onOpenGrammarNotebook,
 }) => {
   if (!session) return null;
 
@@ -171,6 +175,23 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
 
           {/* Corrections List — Curated Top 3 */}
           <div className="space-y-2.5">
+            {autoRecordedGrammarCount > 0 && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200/80 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-800">
+                <span>
+                  已自动将本次 <strong>{autoRecordedGrammarCount} 条语法错误</strong> 总结并归档至「语法错题本」
+                </span>
+                {onOpenGrammarNotebook && (
+                  <button
+                    type="button"
+                    onClick={onOpenGrammarNotebook}
+                    className="shrink-0 rounded-lg bg-white border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    查看错题本
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
                 精选高价值反馈（{session.corrections.length} / 3）
