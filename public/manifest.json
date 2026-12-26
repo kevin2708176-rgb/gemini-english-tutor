@@ -1,0 +1,19 @@
+{
+  "name": "LingoLive · Gemini 全双工英语外教",
+  "short_name": "LingoLive",
+  "description": "内置 Gemini Live API 的全双工英语口语学习应用，支持动态外教 Avatar、场景画面、网页探讨与多维评分。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#4F46E5",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
