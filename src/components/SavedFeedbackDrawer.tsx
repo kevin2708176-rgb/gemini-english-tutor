@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { CorrectionItem, GrammarRecord, SavedSession } from '../types';
+import { CorrectionItem, GrammarRecord, SavedSession, UiLanguage } from '../types';
 import { exportGrammarLogMarkdown, exportSessionMarkdown } from '../services/storage';
+import { getT } from '../i18n/translations';
 import {
   X,
   Bookmark,
@@ -14,6 +15,7 @@ import {
 
 interface SavedFeedbackDrawerProps {
   open: boolean;
+  uiLanguage: UiLanguage;
   onClose: () => void;
   sessions: SavedSession[];
   savedNotes: CorrectionItem[];
@@ -27,6 +29,7 @@ interface SavedFeedbackDrawerProps {
 
 export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
   open,
+  uiLanguage,
   onClose,
   sessions,
   savedNotes,
@@ -38,6 +41,8 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
   onRemoveNote,
 }) => {
   const [tab, setTab] = useState<'sessions' | 'grammar' | 'notes'>(initialTab);
+  const t = getT(uiLanguage);
+  const isJa = uiLanguage === 'ja';
 
   React.useEffect(() => {
     if (open) setTab(initialTab);
@@ -71,9 +76,11 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">反馈档案与语法错题本</h2>
+            <h2 className="text-base font-bold text-slate-900">{t.archiveTitle}</h2>
             <p className="text-xs text-slate-500">
-              {sessions.length} 次评分 · 平均分 {avgScore || '--'} · {grammarLog.length} 条自动语法记录
+              {isJa
+                ? `${sessions.length} 回採点 · 平均 ${avgScore || '--'} 点 · 文法ミス ${grammarLog.length} 件`
+                : `${sessions.length} 次评分 · 平均分 ${avgScore || '--'} · ${grammarLog.length} 条自动语法记录`}
             </p>
           </div>
           <button
@@ -95,7 +102,7 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
             }`}
           >
             <History className="h-3.5 w-3.5" />
-            <span>评分 ({sessions.length})</span>
+            <span>{t.tabScore} ({sessions.length})</span>
           </button>
           <button
             onClick={() => setTab('grammar')}
@@ -106,7 +113,7 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
             }`}
           >
             <BookOpenCheck className="h-3.5 w-3.5" />
-            <span>语法本 ({grammarLog.length})</span>
+            <span>{t.tabGrammar} ({grammarLog.length})</span>
           </button>
           <button
             onClick={() => setTab('notes')}
@@ -117,7 +124,7 @@ export const SavedFeedbackDrawer: React.FC<SavedFeedbackDrawerProps> = ({
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
-            <span>收藏 ({savedNotes.length})</span>
+            <span>{t.tabNotes} ({savedNotes.length})</span>
           </button>
         </div>
 

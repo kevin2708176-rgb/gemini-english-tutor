@@ -1,6 +1,8 @@
 import React from 'react';
-import { CorrectionItem, SavedSession } from '../types';
+import { CorrectionItem, SavedSession, UiLanguage } from '../types';
 import { exportSessionMarkdown } from '../services/storage';
+import { getDifficultyOption } from '../services/evaluator';
+import { getT } from '../i18n/translations';
 import {
   X,
   Award,
@@ -10,10 +12,13 @@ import {
   CheckCircle2,
   TrendingUp,
   Sparkles,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface ScoreReportModalProps {
   session: SavedSession | null;
+  uiLanguage: UiLanguage;
   onClose: () => void;
   savedNotes: CorrectionItem[];
   onToggleSaveNote: (item: CorrectionItem) => void;
@@ -25,6 +30,7 @@ interface ScoreReportModalProps {
 
 export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
   session,
+  uiLanguage,
   onClose,
   savedNotes,
   onToggleSaveNote,
@@ -35,9 +41,15 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
 }) => {
   if (!session) return null;
 
+  const isJa = uiLanguage === 'ja';
+  const t = getT(uiLanguage);
   const { score } = session;
+  const diffOpt = getDifficultyOption(session.difficulty);
+  const passThreshold = score.passThreshold ?? diffOpt.passThreshold;
+  const passed = typeof score.passed === 'boolean' ? score.passed : score.overall >= passThreshold;
+
   const circumference = 2 * Math.PI * 44;
-  const dashOffset = circumference * (1 - score.overall / 100);
+  const dashOffset = circumference * (1 - Math.max(0, Math.min(100, score.overall)) / 100);
 
   const handleDownloadMd = () => {
     const md = exportSessionMarkdown(session);
@@ -53,11 +65,13 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
   };
 
   const dimensions = [
-    { label: '流利度 Fluency', value: score.fluency, barColor: 'bg-emerald-500' },
-    { label: '语法准确度 Grammar', value: score.grammar, barColor: 'bg-indigo-500' },
-    { label: '词汇丰富度 Vocabulary', value: score.vocabulary, barColor: 'bg-sky-500' },
-    { label: '地道表达 Naturalness', value: score.naturalness, barColor: 'bg-violet-500' },
+    { label: isJa ? '流暢さ Fluency' : '流利度 Fluency', value: score.fluency, barColor: 'bg-emerald-500' },
+    { label: isJa ? '文法正確度 Grammar' : '语法准确度 Grammar', value: score.grammar, barColor: 'bg-indigo-500' },
+    { label: isJa ? '語彙力 Vocabulary' : '词汇丰富度 Vocabulary', value: score.vocabulary, barColor: 'bg-sky-500' },
+    { label: isJa ? '自然な表現 Naturalness' : '地道表达 Naturalness', value: score.naturalness, barColor: 'bg-violet-500' },
   ];
+
+  const gaugeStroke = passed ? '#10b981' : score.overall >= 40 ? '#f59e0b' : '#e11d48';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -70,9 +84,9 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
               <Award className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">口语多维评分与复盘报告</h2>
+              <h2 className="text-base font-bold text-slate-900">{t.reportTitle}</h2>
               <p className="text-xs text-slate-500">
-                {session.topicTitle} · 设定 {session.difficulty} · {Math.max(1, Math.round(session.durationSec / 60))} 分钟
+                {session.topicTitle} · {isJa ? diffOpt.labelJa : diffOpt.label} · {Math.max(1, Math.round(session.durationSec / 60))} min
               </p>
             </div>
           </div>
@@ -85,26 +99,40 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* Official Exam Pass/Review Banner */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 ${
+              passed
+                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                : 'border-rose-200 bg-rose-50/70 text-rose-900'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {passed ? (
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+              ) : (
+                <AlertTriangle className="h-5 w-5 text-rose-600" />
+              )}
+              <span className="text-sm font-extrabold">
+                {isJa ? diffOpt.labelJa : diffOpt.label}：{passed ? t.passBadge : t.reviewBadge}
+              </span>
+            </div>
+            <span className="text-xs font-medium opacity-80">{t.passRule(passThreshold)}</span>
+          </div>
+
           {/* Score Overview */}
-          <div className="flex flex-col sm:flex-row items-center gap-6 rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-indigo-50/40 p-5">
-            {/* Circular gauge */}
+          <div className="flex flex-col sm:flex-row items-center gap-6 rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-indigo-50/30 p-5">
+            {/* Circular gauge (0-100 strict) */}
             <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
               <svg className="h-28 w-28 -rotate-90" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="44" fill="none" stroke="#e2e8f0" strokeWidth="8" />
                 <circle
                   cx="50"
                   cy="50"
                   r="44"
                   fill="none"
-                  stroke="#e2e8f0"
-                  strokeWidth="8"
-                />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="44"
-                  fill="none"
-                  stroke="#4f46e5"
+                  stroke={gaugeStroke}
                   strokeWidth="8"
                   strokeLinecap="round"
                   strokeDasharray={circumference}
@@ -113,9 +141,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
               </svg>
               <div className="absolute flex flex-col items-center">
                 <span className="text-3xl font-extrabold text-slate-900">{score.overall}</span>
-                <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                  CEFR {score.estimatedCefr}
-                </span>
+                <span className="text-[10px] font-bold text-slate-500">/ 100</span>
               </div>
             </div>
 
@@ -130,7 +156,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
                   <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                     <div
                       className={`h-full rounded-full ${d.barColor} transition-all duration-500`}
-                      style={{ width: `${d.value}%` }}
+                      style={{ width: `${Math.max(0, Math.min(100, d.value))}%` }}
                     />
                   </div>
                 </div>
@@ -142,7 +168,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
           <div className="rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
             <div className="mb-1 flex items-center gap-1.5 text-xs font-bold text-indigo-600">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>AI 综合点评</span>
+              <span>{t.aiSummary}</span>
             </div>
             {score.summary}
           </div>
@@ -152,7 +178,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
             <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50/40 p-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-800">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                <span>亮点表现</span>
+                <span>{t.strengthsTitle}</span>
               </div>
               <ul className="space-y-1.5 text-xs text-emerald-900/90">
                 {score.strengths.map((s, idx) => (
@@ -163,7 +189,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
             <div className="rounded-2xl border border-amber-200/70 bg-amber-50/40 p-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-800">
                 <TrendingUp className="h-4 w-4 text-amber-600" />
-                <span>下次提升建议</span>
+                <span>{t.improvementsTitle}</span>
               </div>
               <ul className="space-y-1.5 text-xs text-amber-900/90">
                 {score.improvements.map((s, idx) => (
@@ -177,16 +203,14 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
           <div className="space-y-2.5">
             {autoRecordedGrammarCount > 0 && (
               <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200/80 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-800">
-                <span>
-                  已自动将本次 <strong>{autoRecordedGrammarCount} 条语法错误</strong> 总结并归档至「语法错题本」
-                </span>
+                <span>{t.autoGrammarNotice(autoRecordedGrammarCount)}</span>
                 {onOpenGrammarNotebook && (
                   <button
                     type="button"
                     onClick={onOpenGrammarNotebook}
                     className="shrink-0 rounded-lg bg-white border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
-                    查看错题本
+                    {t.viewGrammarBook}
                   </button>
                 )}
               </div>
@@ -194,13 +218,13 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
 
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                精选高价值反馈（{session.corrections.length} / 3）
+                {t.topFeedbackTitle(session.corrections.length)}
               </h3>
-              <span className="text-[11px] text-slate-400">按高频与实用度优先筛选</span>
+              <span className="text-[11px] text-slate-400">{t.topFeedbackSub}</span>
             </div>
             {session.corrections.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
-                本次对话表达非常自然，没有捕捉到明显的语法或搭配问题！
+                {t.noCorrections}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -236,12 +260,12 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
                           {isBookmarked ? (
                             <>
                               <BookmarkCheck className="h-3.5 w-3.5" />
-                              <span>已收藏</span>
+                              <span>{t.bookmarkedBtn}</span>
                             </>
                           ) : (
                             <>
                               <Bookmark className="h-3.5 w-3.5" />
-                              <span>收藏表达</span>
+                              <span>{t.bookmarkBtn}</span>
                             </>
                           )}
                         </button>
@@ -260,14 +284,14 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/80 px-6 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/80 px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={handleDownloadMd}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>导出 Markdown 复盘</span>
+            <span>{t.exportMd}</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -277,12 +301,12 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
                 onClick={() => onSaveSession(session)}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
               >
-                保存到反馈档案
+                {t.saveToArchive}
               </button>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 border border-emerald-200">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>已自动保存到本地档案</span>
+                <span>{t.autoSavedArchive}</span>
               </span>
             )}
             <button
@@ -290,7 +314,7 @@ export const ScoreReportModal: React.FC<ScoreReportModalProps> = ({
               onClick={onClose}
               className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
-              关闭
+              {t.close}
             </button>
           </div>
         </div>

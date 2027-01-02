@@ -1,10 +1,26 @@
-export type DifficultyLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type UiLanguage = 'zh' | 'ja';
+
+export type DifficultyLevel =
+  | 'EIKEN_JR'
+  | 'EIKEN_5'
+  | 'EIKEN_4'
+  | 'EIKEN_3'
+  | 'EIKEN_PRE2'
+  | 'EIKEN_2'
+  | 'EIKEN_PRE1'
+  | 'EIKEN_1'
+  | 'A1'
+  | 'A2'
+  | 'B1'
+  | 'B2'
+  | 'C1'
+  | 'C2';
 
 export type ResponseLength = 'brief' | 'balanced' | 'detailed';
 
 export type FeedbackTiming = 'immediate' | 'periodic' | 'end_of_session';
 
-export type FeedbackLanguage = 'bilingual' | 'zh' | 'en';
+export type FeedbackLanguage = 'bilingual' | 'zh' | 'ja' | 'en';
 
 export type GeminiVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' | 'Fenrir';
 
@@ -12,9 +28,12 @@ export interface TeacherVoice {
   id: GeminiVoiceName;
   name: string;
   title: string;
+  titleJa: string;
   accent: string;
+  accentJa: string;
   tone: string;
   description: string;
+  descriptionJa: string;
   avatarBg: string;
   accentColor: string;
   sampleLine: string;
@@ -26,10 +45,13 @@ export interface TeacherVoice {
 export interface TopicPreset {
   id: string;
   title: string;
+  titleJa: string;
   titleEn: string;
   category: 'daily' | 'work' | 'exam' | 'travel' | 'debate' | 'webpage' | 'custom';
   categoryLabel: string;
+  categoryLabelJa: string;
   description: string;
+  descriptionJa: string;
   suggestedLevel: DifficultyLevel;
   rolePrompt: string;
   openingLine: string;
@@ -37,6 +59,7 @@ export interface TopicPreset {
 }
 
 export interface TutorSettings {
+  uiLanguage: UiLanguage;
   apiKey: string;
   liveModel: string;
   evalModel: string;
@@ -85,9 +108,17 @@ export interface ScoreBreakdown {
   vocabulary: number;
   naturalness: number;
   estimatedCefr: DifficultyLevel;
+  passed: boolean;
+  passThreshold: number;
   summary: string;
   strengths: string[];
   improvements: string[];
+}
+
+export interface HintSuggestion {
+  english: string;
+  translation: string;
+  note?: string;
 }
 
 export interface SavedSession {

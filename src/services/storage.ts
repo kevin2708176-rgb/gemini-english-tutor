@@ -283,6 +283,8 @@ const SEED_SESSIONS: SavedSession[] = [
       vocabulary: 85,
       naturalness: 86,
       estimatedCefr: 'B2',
+      passed: true,
+      passThreshold: 70,
       summary: '面试表达逻辑清晰，能迅速切入项目成果。留意不规则动词过去式与比较级细节后即可稳定迈向 C1。',
       strengths: ['能够用结果导向的思维介绍项目经历', '语速平稳，衔接自然'],
       improvements: ['强化不规则动词过去式（如 lead -> led）的条件反射', '加入量化指标词如 by 40%, cut latency in half'],

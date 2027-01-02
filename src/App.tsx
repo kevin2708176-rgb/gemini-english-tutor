@@ -5,9 +5,11 @@ import {
   DuplexState,
   GeminiVoiceName,
   GrammarRecord,
+  HintSuggestion,
   SavedSession,
   TranscriptMessage,
   TutorSettings,
+  UiLanguage,
 } from './types';
 import {
   DIFFICULTY_OPTIONS,
@@ -19,8 +21,11 @@ import { GeminiLiveClient } from './services/geminiLive';
 import {
   analyzeUserTurn,
   evaluateSession,
+  generateAnswerHints,
   generateDemoReply,
+  getDifficultyOption,
 } from './services/evaluator';
+import { getT } from './i18n/translations';
 import {
   deleteGrammarRecord,
   deleteSessionRecord,
@@ -62,6 +67,7 @@ import {
   Check,
   X,
   RefreshCw,
+  Lightbulb,
 } from 'lucide-react';
 
 const FEEDBACK_TIMING_LABELS: Record<TutorSettings['feedbackTiming'], string> = {
@@ -99,6 +105,12 @@ export function App() {
   const [previewingVoice, setPreviewingVoice] = useState<GeminiVoiceName | null>(null);
   const [isReconnecting, setIsReconnecting] = useState(false);
 
+  // Interactive Hint panel state
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hintLoading, setHintLoading] = useState(false);
+  const [hints, setHints] = useState<HintSuggestion[]>([]);
+  const [speakingHintIdx, setSpeakingHintIdx] = useState<number | null>(null);
+
   // Long-press message edit / delete state
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -125,18 +137,27 @@ export function App() {
   }, [sessionCorrections]);
 
   const isDemoMode = !settings.apiKey.trim();
+  const isJa = settings.uiLanguage === 'ja';
+  const t = getT(settings.uiLanguage);
 
   const currentTopic = useMemo(
-    () => TOPIC_PRESETS.find((t) => t.id === settings.selectedTopicId) ?? TOPIC_PRESETS[0],
+    () => TOPIC_PRESETS.find((tp) => tp.id === settings.selectedTopicId) ?? TOPIC_PRESETS[0],
     [settings.selectedTopicId]
   );
 
   const activeTopicTitle =
     currentTopic.id === 'webpage'
-      ? settings.webpageTitle.trim() || '指定网页深度探讨'
+      ? settings.webpageTitle.trim() || (isJa ? '指定Web記事ディスカッション' : '指定网页深度探讨')
       : currentTopic.id === 'custom'
-      ? settings.customTopicTitle.trim() || '自定义主题'
+      ? settings.customTopicTitle.trim() || (isJa ? 'カスタムテーマ' : '自定义主题')
+      : isJa
+      ? currentTopic.titleJa
       : currentTopic.title;
+
+  const currentDiffOpt = useMemo(
+    () => getDifficultyOption(settings.difficulty),
+    [settings.difficulty]
+  );
 
   const currentTeacher = useMemo(
     () => TEACHER_VOICES.find((v) => v.id === settings.voice) ?? TEACHER_VOICES[0],
@@ -181,6 +202,45 @@ export function App() {
 
   const updateSettings = (patch: Partial<TutorSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleSwitchUiLanguage = (lang: UiLanguage) => {
+    setSettings((prev) => ({
+      ...prev,
+      uiLanguage: lang,
+      // Automatically sync feedback language with UI language (user can still customize separately in Settings)
+      feedbackLanguage: lang === 'ja' ? 'ja' : 'zh',
+    }));
+  };
+
+  const handleRequestHints = async () => {
+    setHintOpen(true);
+    setHintLoading(true);
+    try {
+      const lastAiMsg = [...messages].reverse().find((m) => m.role === 'assistant')?.text;
+      const contextQuestion = lastAiMsg || currentTopic.openingLine;
+      const list = await generateAnswerHints(contextQuestion, settings, activeTopicTitle);
+      setHints(list);
+    } finally {
+      setHintLoading(false);
+    }
+  };
+
+  const handleSpeakHint = (english: string, idx: number) => {
+    setSpeakingHintIdx(idx);
+    // Speak slightly slower for kids / beginners so they can easily listen & repeat
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(english);
+      utter.lang = 'en-US';
+      utter.rate =
+        settings.difficulty === 'EIKEN_JR' || settings.difficulty === 'EIKEN_5' ? 0.82 : 0.94;
+      utter.onend = () => setSpeakingHintIdx(null);
+      utter.onerror = () => setSpeakingHintIdx(null);
+      window.speechSynthesis.speak(utter);
+    } else {
+      setSpeakingHintIdx(null);
+    }
   };
 
   const speakWithBrowserTTS = (
@@ -698,16 +758,42 @@ export function App() {
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] text-slate-500">
-                全双工 AI 英语口语外教 · 实时纠错与多维打分
+                {t.subtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* 1-Click UI Language Switcher: 中文 / 日本語 */}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => handleSwitchUiLanguage('zh')}
+                className={`rounded-lg px-2 py-1 transition cursor-pointer ${
+                  settings.uiLanguage === 'zh'
+                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchUiLanguage('ja')}
+                className={`rounded-lg px-2 py-1 transition cursor-pointer ${
+                  settings.uiLanguage === 'ja'
+                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                日本語
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`hidden lg:inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                 isDemoMode
                   ? 'border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-100/70'
                   : 'border-emerald-200 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/70'
@@ -718,16 +804,19 @@ export function App() {
                   isDemoMode ? 'bg-amber-500' : 'bg-emerald-500'
                 }`}
               />
-              <span>{isDemoMode ? '演示模式 · 配置 API Key' : 'Gemini Live API 已就绪'}</span>
+              <span>{isDemoMode ? t.demoModePill : t.liveReadyPill}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setArchiveOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
+              onClick={() => {
+                setArchiveTab('sessions');
+                setArchiveOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
             >
               <Archive className="h-4 w-4 text-indigo-500" />
-              <span className="hidden sm:inline">反馈档案</span>
+              <span className="hidden sm:inline">{t.archiveBtn}</span>
               <span className="rounded-full bg-slate-100 px-1.5 py-0.2 text-[10px] font-bold text-slate-600">
                 {savedSessions.length}
               </span>
@@ -736,10 +825,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 cursor-pointer"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>偏好设置</span>
+              <span className="hidden sm:inline">{t.settingsBtn}</span>
             </button>
           </div>
         </div>
@@ -754,7 +843,7 @@ export function App() {
             className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50/70 px-3 py-1 font-semibold text-indigo-700 hover:bg-indigo-100/70 transition cursor-pointer"
           >
             <Compass className="h-3.5 w-3.5" />
-            <span className="max-w-[160px] truncate">主题：{activeTopicTitle}</span>
+            <span className="max-w-[160px] truncate">{t.topicPrefix}：{activeTopicTitle}</span>
           </button>
 
           <button
@@ -770,17 +859,17 @@ export function App() {
             }`}
           >
             <Globe className="h-3.5 w-3.5 text-sky-500" />
-            <span>网页探讨</span>
+            <span>{t.webpageShortcut}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/60 px-3 py-1 font-medium text-emerald-800 hover:bg-emerald-100/60 transition cursor-pointer"
           >
-            <span className="text-slate-400">难度</span>
-            <span className="font-bold text-slate-900">
-              {DIFFICULTY_OPTIONS.find((d) => d.id === settings.difficulty)?.label}
+            <span className="text-emerald-600">{t.difficultyPrefix}</span>
+            <span className="font-bold">
+              {isJa ? currentDiffOpt.labelJa : currentDiffOpt.label}
             </span>
           </button>
 
@@ -789,8 +878,10 @@ export function App() {
             onClick={() => setSettingsOpen(true)}
             className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer"
           >
-            <span className="text-slate-400">长度</span>
-            <span className="font-semibold text-slate-800">{currentLengthOpt.label}</span>
+            <span className="text-slate-400">{t.lengthPrefix}</span>
+            <span className="font-semibold text-slate-800">
+              {isJa ? currentLengthOpt.labelJa : currentLengthOpt.label}
+            </span>
           </button>
 
           <button
@@ -798,11 +889,11 @@ export function App() {
             onClick={() => setSettingsOpen(true)}
             className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer"
           >
-            <span className="text-slate-400">反馈</span>
+            <span className="text-slate-400">{t.feedbackPrefix}</span>
             <span className="font-semibold text-slate-800">
               {settings.feedbackEnabled
-                ? FEEDBACK_TIMING_LABELS[settings.feedbackTiming]
-                : '已关闭'}
+                ? t.feedbackTimingLabels[settings.feedbackTiming]
+                : t.feedbackOff}
             </span>
           </button>
 
@@ -920,27 +1011,26 @@ export function App() {
                   {connectionState === 'connecting' ? (
                     <>
                       <Loader2 className="h-4.5 w-4.5 animate-spin" />
-                      <span>正在连接 Gemini Live...</span>
+                      <span>{t.connecting}</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-4 w-4 fill-current" />
-                      <span>
-                        {isDemoMode ? '开始全双工演示对话' : '连接 Gemini Live 全双工通话'}
-                      </span>
+                      <span>{isDemoMode ? t.startDemo : t.startLive}</span>
                     </>
                   )}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTopicModalOpen(true)}
-                  className="rounded-full border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  onClick={handleRequestHints}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
                 >
-                  更换聊天内容
+                  <Lightbulb className="h-4 w-4 text-amber-500" />
+                  <span>{t.hintBtn}</span>
                 </button>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center justify-center gap-3">
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
                 {activeModeRef.current === 'live' ? (
                   <button
                     type="button"
@@ -952,7 +1042,7 @@ export function App() {
                     }`}
                   >
                     {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 text-emerald-600" />}
-                    <span>{isMuted ? '已静音' : '麦克风开启'}</span>
+                    <span>{isMuted ? t.micMuted : t.micOn}</span>
                   </button>
                 ) : (
                   <button
@@ -965,9 +1055,18 @@ export function App() {
                     }`}
                   >
                     <Mic className="h-4 w-4 text-emerald-600" />
-                    <span>{isDictating ? '正在听写英语...' : '按住/点击说英语'}</span>
+                    <span>{isDictating ? t.dictating : t.holdToSpeak}</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={handleRequestHints}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                >
+                  <Lightbulb className="h-4 w-4 text-amber-500" />
+                  <span>{t.hintBtn}</span>
+                </button>
 
                 {duplexState === 'speaking' && (
                   <button
@@ -976,7 +1075,7 @@ export function App() {
                     className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-700 hover:bg-amber-100 cursor-pointer"
                   >
                     <Hand className="h-4 w-4" />
-                    <span>打断外教</span>
+                    <span>{t.interrupt}</span>
                   </button>
                 )}
 
@@ -989,12 +1088,12 @@ export function App() {
                   {isEvaluating ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>正在生成多维评分...</span>
+                      <span>{t.scoring}</span>
                     </>
                   ) : (
                     <>
                       <PhoneOff className="h-4 w-4" />
-                      <span>{userTurnCount > 0 ? '结束对话并打分' : '结束通话'}</span>
+                      <span>{userTurnCount > 0 ? t.endAndScore : t.endCall}</span>
                     </>
                   )}
                 </button>
@@ -1230,10 +1329,96 @@ export function App() {
             <div ref={transcriptEndRef} />
           </div>
 
-          {/* Quick Sample Replies (Great for instant preview & testing) */}
+          {/* Interactive Hint Drawer Card (when user clicks Hint) */}
+          {hintOpen && (
+            <div className="border-t border-amber-200 bg-amber-50/85 px-4 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Lightbulb className="h-4 w-4 text-amber-600" />
+                  <div>
+                    <div className="text-xs font-bold text-amber-950">{t.hintTitle}</div>
+                    <div className="text-[10px] text-amber-700">{t.hintSubtitle}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={hintLoading}
+                    onClick={handleRequestHints}
+                    className="rounded-lg border border-amber-200 bg-white px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {t.hintRefresh}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHintOpen(false)}
+                    className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {hintLoading ? (
+                <div className="flex items-center gap-2 py-3 text-xs text-amber-800">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{t.hintLoading}</span>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {hints.map((h, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-amber-200/80 bg-white p-2.5 shadow-2xs"
+                    >
+                      <div className="text-xs font-bold text-slate-900">{h.english}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">{h.translation}</div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSpeakHint(h.english, idx)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                            speakingHintIdx === idx
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:text-indigo-700'
+                          }`}
+                        >
+                          <Volume2 className="h-3 w-3" />
+                          <span>{t.hintListen}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHintOpen(false);
+                            handleSendUserUtterance(h.english);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-600 cursor-pointer"
+                        >
+                          <Send className="h-3 w-3" />
+                          <span>{t.hintUse}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick Sample Replies */}
           <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-2.5">
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              快捷开口示例（点击立即对话与测试纠错）
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                {t.quickSamplesTitle}
+              </span>
+              <button
+                type="button"
+                onClick={handleRequestHints}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-200/80 cursor-pointer"
+              >
+                <Lightbulb className="h-3 w-3" />
+                <span>Hint</span>
+              </button>
             </div>
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {currentTopic.sampleUserReplies.map((sample, idx) => (
@@ -1350,6 +1535,15 @@ export function App() {
 
             <button
               type="button"
+              onClick={handleRequestHints}
+              className="flex items-center justify-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs font-bold text-amber-800"
+            >
+              <Lightbulb className="h-4 w-4 text-amber-500" />
+              <span>Hint</span>
+            </button>
+
+            <button
+              type="button"
               disabled={isEvaluating}
               onClick={handleEndAndScore}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-rose-600 py-3 text-xs font-bold text-white"
@@ -1359,7 +1553,7 @@ export function App() {
               ) : (
                 <PhoneOff className="h-4 w-4" />
               )}
-              <span>{userTurnCount > 0 ? '结束打分' : '结束'}</span>
+              <span>{userTurnCount > 0 ? t.endAndScoreShort : t.endShort}</span>
             </button>
           </div>
         )}
@@ -1371,6 +1565,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         onChange={updateSettings}
+        onSwitchUiLanguage={handleSwitchUiLanguage}
         onPreviewVoice={handlePreviewVoice}
         previewingVoice={previewingVoice}
       />
@@ -1385,6 +1580,7 @@ export function App() {
 
       <ScoreReportModal
         session={activeReport}
+        uiLanguage={settings.uiLanguage}
         onClose={() => setActiveReport(null)}
         savedNotes={savedNotes}
         onToggleSaveNote={handleToggleNote}
@@ -1402,6 +1598,7 @@ export function App() {
 
       <SavedFeedbackDrawer
         open={archiveOpen}
+        uiLanguage={settings.uiLanguage}
         onClose={() => setArchiveOpen(false)}
         sessions={savedSessions}
         savedNotes={savedNotes}

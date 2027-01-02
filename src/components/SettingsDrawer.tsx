@@ -4,12 +4,14 @@ import {
   FeedbackTiming,
   GeminiVoiceName,
   TutorSettings,
+  UiLanguage,
 } from '../types';
 import {
   DIFFICULTY_OPTIONS,
   RESPONSE_LENGTH_OPTIONS,
   TEACHER_VOICES,
 } from '../data/presets';
+import { getT } from '../i18n/translations';
 import {
   X,
   KeyRound,
@@ -21,6 +23,7 @@ import {
   SlidersHorizontal,
   MessageSquareText,
   GraduationCap,
+  Languages,
 } from 'lucide-react';
 
 interface SettingsDrawerProps {
@@ -28,6 +31,7 @@ interface SettingsDrawerProps {
   onClose: () => void;
   settings: TutorSettings;
   onChange: (patch: Partial<TutorSettings>) => void;
+  onSwitchUiLanguage: (lang: UiLanguage) => void;
   onPreviewVoice: (voice: GeminiVoiceName) => void;
   previewingVoice: GeminiVoiceName | null;
 }
@@ -37,12 +41,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onClose,
   settings,
   onChange,
+  onSwitchUiLanguage,
   onPreviewVoice,
   previewingVoice,
 }) => {
   const [showKey, setShowKey] = useState(false);
 
   if (!open) return null;
+
+  const isJa = settings.uiLanguage === 'ja';
+  const t = getT(settings.uiLanguage);
+  const eikenOptions = DIFFICULTY_OPTIONS.filter((d) => d.group === 'eiken');
+  const cefrOptions = DIFFICULTY_OPTIONS.filter((d) => d.group === 'cefr');
+  const activeDiff = DIFFICULTY_OPTIONS.find((d) => d.id === settings.difficulty);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -58,8 +69,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               <SlidersHorizontal className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">外教与对话偏好</h2>
-              <p className="text-xs text-slate-500">实时生效，支持真实 Gemini Live API</p>
+              <h2 className="text-base font-bold text-slate-900">{t.settingsTitle}</h2>
+              <p className="text-xs text-slate-500">{t.settingsSub}</p>
             </div>
           </div>
           <button
@@ -71,13 +82,47 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-7">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {/* 0. UI Language Switcher */}
+          <section className="space-y-2.5">
+            <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+              <Languages className="h-4 w-4 text-indigo-500" />
+              <span>{t.uiLangLabel}</span>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onSwitchUiLanguage('zh')}
+                className={`rounded-xl border py-2.5 text-xs font-bold transition cursor-pointer ${
+                  settings.uiLanguage === 'zh'
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-500/25'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                简体中文（同步中文反馈）
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchUiLanguage('ja')}
+                className={`rounded-xl border py-2.5 text-xs font-bold transition cursor-pointer ${
+                  settings.uiLanguage === 'ja'
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-500/25'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                日本語（日本語フィードバック）
+              </button>
+            </div>
+          </section>
+
+          <hr className="border-slate-100" />
+
           {/* 1. Gemini API Connection */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
                 <KeyRound className="h-4 w-4 text-indigo-500" />
-                <span>Gemini Live API 密钥</span>
+                <span>{t.apiKeyLabel}</span>
               </label>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -86,7 +131,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     : 'bg-amber-50 text-amber-700 border border-amber-200'
                 }`}
               >
-                {settings.apiKey.trim() ? '已填 Key · 真实全双工' : '未填 Key · 演示模式'}
+                {settings.apiKey.trim() ? t.apiKeyReady : t.apiKeyDemo}
               </span>
             </div>
 
@@ -95,7 +140,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 type={showKey ? 'text' : 'password'}
                 value={settings.apiKey}
                 onChange={(e) => onChange({ apiKey: e.target.value })}
-                placeholder="输入 AIza... 立即解锁真实全双工语音"
+                placeholder={t.apiKeyPlaceholder}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-3.5 pr-10 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
               />
               <button
@@ -106,19 +151,17 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-500">
-              密钥仅保存在你的本地浏览器 `localStorage`，直连 Google Gemini Live WebSocket，不经过任何第三方服务器。留空即可使用内置模拟演示模式。
-            </p>
+            <p className="text-[11px] leading-relaxed text-slate-500">{t.apiKeyNote}</p>
 
-            <div className="grid grid-cols-1 gap-2 pt-1">
-              <label className="text-xs font-medium text-slate-600">Live 语音模型 ID</label>
+            <div className="grid grid-cols-1 gap-1.5 pt-1">
+              <label className="text-xs font-medium text-slate-600">{t.liveModelLabel}</label>
               <select
                 value={settings.liveModel}
                 onChange={(e) => onChange({ liveModel: e.target.value })}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-indigo-400 focus:outline-none"
               >
                 <option value="gemini-2.5-flash-native-audio-preview-12-2025">
-                  gemini-2.5-flash-native-audio-preview-12-2025 (推荐)
+                  gemini-2.5-flash-native-audio-preview-12-2025
                 </option>
                 <option value="gemini-2.5-flash-native-audio-preview-09-2025">
                   gemini-2.5-flash-native-audio-preview-09-2025
@@ -130,35 +173,76 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
           <hr className="border-slate-100" />
 
-          {/* 2. Difficulty Level */}
-          <section className="space-y-3">
+          {/* 2. Difficulty Level: Japan Eiken + CEFR */}
+          <section className="space-y-3.5">
             <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
               <GraduationCap className="h-4 w-4 text-indigo-500" />
-              <span>对话难度 (CEFR 等级)</span>
+              <span>{t.difficultyTitle}</span>
             </label>
-            <div className="grid grid-cols-3 gap-2">
-              {DIFFICULTY_OPTIONS.map((opt) => {
-                const selected = settings.difficulty === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onChange({ difficulty: opt.id })}
-                    className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
-                      selected
-                        ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-slate-900">{opt.label}</div>
-                    <div className="text-[10px] text-slate-500">{opt.sublabel}</div>
-                  </button>
-                );
-              })}
+
+            {/* Eiken Group */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1 inline-block">
+                {t.eikenGroup}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {eikenOptions.map((opt) => {
+                  const selected = settings.difficulty === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChange({ difficulty: opt.id })}
+                      className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                        selected
+                          ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">
+                        {isJa ? opt.labelJa : opt.label}
+                      </div>
+                      <div className="text-[10px] text-slate-500">{opt.sublabel}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              {DIFFICULTY_OPTIONS.find((d) => d.id === settings.difficulty)?.description}
-            </p>
+
+            {/* CEFR Group */}
+            <div className="space-y-2 pt-1">
+              <div className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1 inline-block">
+                {t.cefrGroup}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {cefrOptions.map((opt) => {
+                  const selected = settings.difficulty === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChange({ difficulty: opt.id })}
+                      className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                        selected
+                          ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">
+                        {isJa ? opt.labelJa : opt.label}
+                      </div>
+                      <div className="text-[10px] text-slate-500">{opt.sublabel}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {activeDiff && (
+              <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600 border border-slate-100">
+                {isJa ? activeDiff.descriptionJa : activeDiff.description}
+              </p>
+            )}
           </section>
 
           <hr className="border-slate-100" />
@@ -167,7 +251,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           <section className="space-y-3">
             <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
               <MessageSquareText className="h-4 w-4 text-indigo-500" />
-              <span>外教每次回复长度</span>
+              <span>{t.lengthTitle}</span>
             </label>
             <div className="grid grid-cols-3 gap-2">
               {RESPONSE_LENGTH_OPTIONS.map((opt) => {
@@ -183,8 +267,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-xs font-bold">{opt.label}</div>
-                    <div className="mt-0.5 text-[10px] text-slate-500">{opt.detail}</div>
+                    <div className="text-xs font-bold">{isJa ? opt.labelJa : opt.label}</div>
+                    <div className="mt-0.5 text-[10px] text-slate-500">
+                      {isJa ? opt.detailJa : opt.detail}
+                    </div>
                   </button>
                 );
               })}
@@ -198,7 +284,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-indigo-500" />
-                <span className="text-sm font-semibold text-slate-800">表达纠错与反馈</span>
+                <span className="text-sm font-semibold text-slate-800">{t.feedbackTitle}</span>
               </div>
               <button
                 type="button"
@@ -220,24 +306,30 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             {settings.feedbackEnabled && (
               <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
                 <div>
-                  <div className="mb-2 text-xs font-semibold text-slate-700">什么时候进行反馈？</div>
+                  <div className="mb-2 text-xs font-semibold text-slate-700">{t.feedbackWhen}</div>
                   <div className="space-y-1.5">
                     {(
                       [
                         {
                           id: 'immediate',
-                          title: '每句实时反馈',
-                          desc: '每次你说完后，立即给出简短语法纠偏或地道表达升级',
+                          title: t.feedbackTimingLabels.immediate,
+                          desc: isJa
+                            ? '発言のたびに重要な文法ミスや自然な言い換えを1点アドバイス'
+                            : '每次你说完后，仅在有真实错误或高价值升级时给出 1 条建议',
                         },
                         {
                           id: 'periodic',
-                          title: '阶段性反馈（每 3 轮）',
-                          desc: '保持自然连贯，每 3 轮对话集中复盘一次重点问题',
+                          title: t.feedbackTimingLabels.periodic,
+                          desc: isJa
+                            ? '会話の流れを保ちつつ、3往復ごとに最大3点まとめて復習'
+                            : '保持自然连贯，每 3 轮对话集中复盘一次重点问题',
                         },
                         {
                           id: 'end_of_session',
-                          title: '仅在对话结束后复盘',
-                          desc: '对话过程零打断，结束后生成完整多维评分与纠错报告',
+                          title: t.feedbackTimingLabels.end_of_session,
+                          desc: isJa
+                            ? '会話中は止めず、終了後に厳格採点と厳選3点の添削を表示'
+                            : '对话过程零打断，结束后生成严格评分与精选 Top 3 复盘',
                         },
                       ] as { id: FeedbackTiming; title: string; desc: string }[]
                     ).map((item) => {
@@ -273,20 +365,21 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-xs font-semibold text-slate-700">反馈解析语言</div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="mb-1.5 text-xs font-semibold text-slate-700">{t.feedbackLang}</div>
+                  <div className="grid grid-cols-4 gap-1.5">
                     {(
                       [
-                        { id: 'bilingual', label: '中英双语' },
-                        { id: 'zh', label: '中文解析' },
-                        { id: 'en', label: '全英解析' },
+                        { id: 'ja', label: '日本語' },
+                        { id: 'zh', label: '中文' },
+                        { id: 'bilingual', label: isJa ? 'バイリンガル' : '双语' },
+                        { id: 'en', label: 'English' },
                       ] as { id: FeedbackLanguage; label: string }[]
                     ).map((lang) => (
                       <button
                         key={lang.id}
                         type="button"
                         onClick={() => onChange({ feedbackLanguage: lang.id })}
-                        className={`rounded-lg border py-1.5 text-xs font-medium transition cursor-pointer ${
+                        className={`rounded-lg border py-1.5 text-[11px] font-medium transition cursor-pointer ${
                           settings.feedbackLanguage === lang.id
                             ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
                             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -299,9 +392,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
 
                 <label className="flex items-center justify-between pt-1 cursor-pointer">
-                  <span className="text-xs font-medium text-slate-700">
-                    结束对话时自动保存评分与反馈记录
-                  </span>
+                  <span className="text-xs font-medium text-slate-700">{t.autoSaveLabel}</span>
                   <input
                     type="checkbox"
                     checked={settings.autoSaveFeedback}
@@ -317,12 +408,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
           {/* 5. Teacher Voice Selection */}
           <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-                <Volume2 className="h-4 w-4 text-indigo-500" />
-                <span>选择外教声音 (Gemini Prebuilt Voices)</span>
-              </label>
-            </div>
+            <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+              <Volume2 className="h-4 w-4 text-indigo-500" />
+              <span>{t.voiceTitle}</span>
+            </label>
             <div className="space-y-2">
               {TEACHER_VOICES.map((voice) => {
                 const selected = settings.voice === voice.id;
@@ -349,10 +438,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                             {voice.id}
                           </span>
-                          <span className="text-[11px] text-slate-500">{voice.accent}</span>
+                          <span className="text-[11px] text-slate-500">
+                            {isJa ? voice.accentJa : voice.accent}
+                          </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
-                          {voice.description}
+                          {isJa ? voice.descriptionJa : voice.description}
                         </p>
                       </div>
                     </div>
@@ -368,7 +459,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-600'
                       }`}
                     >
-                      {isPreviewing ? '播放中...' : '试听'}
+                      {isPreviewing ? t.previewingVoice : t.previewVoice}
                     </button>
                   </div>
                 );
@@ -376,7 +467,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             </div>
 
             <label className="flex items-center justify-between pt-1 cursor-pointer">
-              <span className="text-xs text-slate-600">演示模式下启用浏览器英语语音朗读</span>
+              <span className="text-xs text-slate-600">{t.demoTtsLabel}</span>
               <input
                 type="checkbox"
                 checked={settings.demoVoiceOutput}
@@ -388,13 +479,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-100 px-6 py-3.5 bg-slate-50/70">
+        <div className="border-t border-slate-100 px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-slate-50/70">
           <button
             type="button"
             onClick={onClose}
             className="w-full rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 cursor-pointer"
           >
-            完成并应用设置
+            {t.applySettings}
           </button>
         </div>
       </aside>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { TopicPreset, TutorSettings } from '../types';
 import { TOPIC_PRESETS } from '../data/presets';
 import { fetchWebpageSummary } from '../services/webpageFetcher';
+import { getT } from '../i18n/translations';
 import { X, Compass, Sparkles, CheckCircle2, Globe, Loader2 } from 'lucide-react';
 
 interface TopicSelectorModalProps {
@@ -35,6 +36,9 @@ export const TopicSelectorModal: React.FC<TopicSelectorModalProps> = ({
   const [fetchHint, setFetchHint] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const isJa = settings.uiLanguage === 'ja';
+  const t = getT(settings.uiLanguage);
 
   const filtered: TopicPreset[] =
     activeCat === 'all'
@@ -79,8 +83,8 @@ export const TopicSelectorModal: React.FC<TopicSelectorModalProps> = ({
               <Compass className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">选择本次聊天内容</h2>
-              <p className="text-xs text-slate-500">支持内置场景画面、指定网页探讨与自由定制</p>
+              <h2 className="text-base font-bold text-slate-900">{t.topicModalTitle}</h2>
+              <p className="text-xs text-slate-500">{t.topicModalSub}</p>
             </div>
           </div>
           <button
@@ -219,18 +223,20 @@ export const TopicSelectorModal: React.FC<TopicSelectorModalProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                        {topic.categoryLabel}
+                        {isJa ? topic.categoryLabelJa : topic.categoryLabel}
                       </span>
                       <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">
-                        推荐 {topic.suggestedLevel}
+                        {isJa ? '推奨' : '推荐'} {topic.suggestedLevel.replace('EIKEN_', '英検')}
                       </span>
                     </div>
                     <h3 className="mt-2.5 text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                      <span>{topic.title}</span>
+                      <span>{isJa ? topic.titleJa : topic.title}</span>
                       {selected && <CheckCircle2 className="h-4 w-4 text-indigo-600 shrink-0" />}
                     </h3>
                     <p className="text-[11px] font-medium text-slate-400">{topic.titleEn}</p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-600">{topic.description}</p>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                      {isJa ? topic.descriptionJa : topic.description}
+                    </p>
                   </div>
                 </button>
               );
@@ -245,7 +251,7 @@ export const TopicSelectorModal: React.FC<TopicSelectorModalProps> = ({
             onClick={onClose}
             className="w-full sm:w-auto rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 cursor-pointer"
           >
-            确认使用该主题
+            {t.confirmTopic}
           </button>
         </div>
       </div>
